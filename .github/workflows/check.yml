@@ -1,0 +1,82 @@
+name: Project checks
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  checks:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Validate versions
+        shell: pwsh
+        run: .\scripts\build_validate_versions.ps1
+      - name: Install core dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Test core
+        run: python -m pytest
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Test desktop transport
+        working-directory: desktop
+        run: npm test
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build
+
+  macos-check:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Validate versions
+        run: |
+          python3 - <<'PY'
+          import json, pathlib, re
+          root = pathlib.Path('.')
+          version = json.loads((root / 'desktop/src-tauri/tauri.conf.json').read_text())['version']
+          pkg = json.loads((root / 'desktop/package.json').read_text())
+          lock = json.loads((root / 'desktop/package-lock.json').read_text())
+          cargo = (root / 'desktop/src-tauri/Cargo.toml').read_text()
+          assert pkg['version'] == version, f"package.json {pkg['version']} != {version}"
+          assert lock['version'] == version, f"package-lock.json {lock['version']} != {version}"
+          assert re.search(r'^version = "' + re.escape(version) + r'"', cargo, re.M), "Cargo.toml version mismatch"
+          print('version consistent:', version)
+          PY
+      - name: Install core dependencies
+        run: python -m pip install -e ".[dev]"
+      - name: Test core
+        run: python -m pytest -q
+      - name: Install desktop dependencies
+        working-directory: desktop
+        run: npm ci
+      - name: Test desktop transport
+        working-directory: desktop
+        run: npm test
+      - name: Build desktop frontend
+        working-directory: desktop
+        run: npm run build

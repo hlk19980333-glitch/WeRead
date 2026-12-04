@@ -1,0 +1,577 @@
+from __future__ import annotations
+
+import logging
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from .models import ArticleRecord, SourceProfile, SyncResult
+from .providers import WeReadError
+from .providers.weread import build_mp_reader_url, extract_mp_content, extract_mp_original_url
+from .platform_utils import open_web_url
+from urllib.parse import urlsplit
+
+logger = logging.getLogger(__name__)
+MAX_SUMMARIES_PER_SYNC = 20
+MAX_CONTENT_REQUESTS_PER_SYNC = 20
+
+
+class ReaderService:
+    def __init__(self, storage, provider, resolver, fetcher, summarizer, sleep=time.sleep):
+        self.storage = storage
+        self.provider = provider
+        self.resolver = resolver
+        self.fetcher = fetcher
+        self.summarizer = summarizer
+        self.sleep = sleep
+        self._sync_lock = threading.Lock()
+        self._stop_event = threading.Event()
+        self._worker: threading.Thread | None = None
+        self._summary_attempts = 0
+        self._content_attempts = 0
+        self._credential_notified = False
+
+    @property
+    def is_syncing(self) -> bool:
+        return self._sync_lock.locked()
+
+    def stop(self, timeout: float = 3) -> None:
+        self._stop_event.set()
+        worker = self._worker
+        if worker and worker.is_alive() and worker is not threading.current_thread():
+            worker.join(timeout=timeout)
+
+    def start_sync(self, emit: Callable[[str, dict], None], source_id: str = "", force: bool = False) -> dict[str, Any]:
+        rejection = self._sync_rejection()
+        if rejection:
+            return rejection
+        if not self._sync_lock.acquire(blocking=False):
+            return {"accepted": False, "message": "正在刷新，请稍候"}
+        try:
+            self._worker = threading.Thread(
+                target=self._sync_locked, args=(emit, source_id, force), name="gzhreader-manual-sync", daemon=True
+            )
+            self._worker.start()
+        except Exception:
+            self._sync_lock.release()
+            raise
+        return {"accepted": True}
+
+    def resolve_link(self, url: str) -> dict[str, Any]:
+        return self.resolver.resolve_source(url)
+
+    def add_source(self, payload: dict[str, Any]) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise ValueError("公众号信息格式无效")
+        source_id = payload.get("id")
+        name = payload.get("name")
+        if not isinstance(source_id, str) or not source_id.strip() or not isinstance(name, str) or not name.strip():
+            raise ValueError("请提供公众号标识和名称")
+        sample = payload.get("sample_article") or {}
+        if not isinstance(sample, dict):
+            raise ValueError("示例文章格式无效")
+        status = str(payload.get("status") or "active")
+        if status not in {"active", "paused", "limited", "error", "unsupported"}:
+            raise ValueError("公众号状态无效")
+        source = SourceProfile(
+            id=source_id.strip(),
+            name=name.strip(),
+            avatar=str(payload.get("avatar") or ""),
+            intro=str(payload.get("intro") or ""),
+            sample_url=str(payload.get("sample_url") or ""),
+            status=status,
+        )
+        self.storage.upsert_source(source)
+        if sample.get("url"):
+            try:
+                published_at = datetime.fromisoformat(str(sample.get("published_at") or ""))
+            except ValueError:
+                published_at = datetime.now(timezone.utc)
+            self.storage.insert_article(
+                ArticleRecord(
+                    source_id=source.id,
+                    origin_id=str(sample.get("origin_id") or sample["url"]),
+                    title=str(sample.get("title") or "已添加的公众号文章"),
+                    url=str(sample["url"]),
+                    published_at=published_at,
+                    author=str(sample.get("author") or source.name),
+                    cover=str(sample.get("cover") or ""),
+                )
+            )
+        return self.storage.source(source.id) or source.to_dict()
+
+    def sync(self, emit: Callable[[str, dict], None], source_id: str = "", force: bool = False) -> dict[str, Any]:
+        rejection = self._sync_rejection()
+        if rejection:
+            return rejection
+        if not self._sync_lock.acquire(blocking=False):
+            return {"accepted": False, "message": "正在刷新，请稍候"}
+        return self._sync_locked(emit, source_id, force)
+
+    def _sync_locked(self, emit: Callable[[str, dict], None], source_id: str, force: bool) -> dict[str, Any]:
+        result = SyncResult()
+        job_id = None
+        terminal_event: tuple[str, dict] | None = None
+        self._summary_attempts = 0
+        self._content_attempts = 0
+
+        def notify(event: str, payload: dict) -> None:
+            try:
+                emit(event, payload)
+            except Exception:
+                logger.exception("Could not publish sync event %s", event)
+
+        try:
+            if self._stop_event.is_set():
+                return {"accepted": False, "message": "服务正在关闭"}
+            job_id = self.storage.start_job("sync", source_id)
+            connection = self.storage.connection_state("weread") or {}
+            if connection.get("state") == "verification" and connection.get("reconnect_required"):
+                message = str(connection.get("message") or "需要在浏览器中重新验证访问")
+                payload = result.to_dict()
+                self.storage.finish_job(job_id, "completed", payload)
+                terminal_event = ("sync.skipped", {"reason": "verification_required", "message": message})
+                return payload
+            rows = [
+                row for row in self.storage.sources()
+                if row["enabled"]
+                and row.get("status") != "unsupported"
+                and (not source_id or row["id"] == source_id)
+                and (force or source_id or self.storage.source_due(row))
+            ]
+            result.source_count = len(rows)
+            notify("sync.started", {"source_count": len(rows), "source_id": source_id})
+            stop_for_auth = False
+            for index, row in enumerate(rows):
+                if stop_for_auth or self._stop_event.is_set():
+                    break
+                source = SourceProfile(
+                    id=row["id"],
+                    name=row["name"],
+                    avatar=row["avatar"],
+                    intro=row["intro"],
+                    sample_url=row["sample_url"],
+                    status=row["status"] if row["status"] in {"active", "paused", "limited", "error", "unsupported"} else "active",
+                )
+                notify("sync.progress", {"current": index + 1, "total": len(rows), "source": source.name, "stage": "list"})
+                try:
+                    first_sync = not bool(row.get("initial_sync_done"))
+                    # 首次/重置同步抓全量历史，不做 30 天截断
+                    cutoff = None
+                    batch = self.provider.list_articles(
+                        source,
+                        limit=20 if first_sync else 200,
+                        cutoff=cutoff,
+                        previous_cursor=int(row.get("sync_cursor") or 0),
+                        max_pages=20,
+                    )
+                    result.fetched += len(batch.articles)
+                    summarized_ids: set[int] = set()
+                    batch_origin_ids = {item.origin_id for item in batch.articles}
+                    for item in batch.articles:
+                        if self._stop_event.is_set():
+                            break
+                        article_id, inserted = self.storage.insert_article(item)
+                        if inserted:
+                            result.inserted += 1
+                            if source.id not in result.source_ids:
+                                result.source_ids.append(source.id)
+                        record = self.storage.article(article_id) if article_id else None
+                        if self._auto_fetch_content() and record and record.get("content_status") != "done":
+                            self._fill_content(record, item, source, result)
+                            summarized_ids.add(record["id"])
+                        elif record:
+                            summarized_ids.add(record["id"])
+                    for pending in self.storage.pending_content(limit=20, source_id=source.id):
+                        if not self._auto_fetch_content():
+                            break
+                        if self._stop_event.is_set() or self._content_attempts >= MAX_CONTENT_REQUESTS_PER_SYNC:
+                            break
+                        if pending["origin_id"] in batch_origin_ids:
+                            continue
+                        item = ArticleRecord(
+                            source_id=source.id,
+                            origin_id=pending["origin_id"],
+                            title=pending["title"],
+                            url=pending["url"],
+                            published_at=datetime.fromisoformat(pending["published_at"]),
+                            author=pending["author"],
+                            cover=pending["cover"],
+                            digest=pending.get("digest", ""),
+                        )
+                        self._fill_content(pending, item, source, result)
+                        summarized_ids.add(pending["id"])
+                    if self._stop_event.is_set():
+                        break
+                    # 智能摘要功能已移除：同步时不再调用 AI 整理服务。
+                    if first_sync and not batch.articles and not batch.newest_cursor:
+                        self.storage.set_source_unsupported(source.id, "暂不支持自动更新")
+                        notify("sync.progress", {"current": index + 1, "total": len(rows), "source": source.name, "stage": "unsupported"})
+                        continue
+                    cursor = max(int(row.get("sync_cursor") or 0), int(batch.newest_cursor or 0))
+                    self.storage.source_sync_success(source.id, cursor)
+                    self.storage.set_connection_state("weread", "ready", "微信读书已连接")
+                    self._credential_notified = False
+                except WeReadError as exc:
+                    self.provider.mark_error(exc)
+                    if exc.verification_required:
+                        delay = 24 * 60
+                        self.storage.set_connection_state("weread", "verification", str(exc), True)
+                        notify("verification.required", {"source_id": source.id, "message": str(exc)})
+                        stop_for_auth = True
+                    elif exc.cooldown:
+                        stop_for_auth = True
+                        delay = exc.cooldown_minutes
+                        cooldown_until = (datetime.now(timezone.utc) + timedelta(minutes=delay)).isoformat()
+                        if exc.reconnect:
+                            stop_for_auth = True
+                        self.storage.set_connection_state(
+                            "weread",
+                            "cooldown",
+                            str(exc),
+                            exc.reconnect,
+                            cooldown_until,
+                        )
+                        notify(
+                            "provider.cooldown",
+                            {
+                                "source_id": source.id,
+                                "message": str(exc),
+                                "hours": max(1, (delay + 59) // 60),
+                                "cooldown_until": cooldown_until,
+                            },
+                        )
+                    elif exc.reconnect:
+                        self.provider.vault.clear("weread")
+                        self.storage.set_connection_state("weread", "disconnected", "登录状态已失效", True)
+                        if not self._credential_notified:
+                            notify("credential.expired", {"message": "登录状态已失效，请重新连接"})
+                            self._credential_notified = True
+                        stop_for_auth = True
+                        delay = 60
+                    else:
+                        delay = self._network_backoff(int(row.get("failure_count") or 0))
+                    self.storage.source_sync_failure(
+                        source.id,
+                        str(exc),
+                        delay,
+                        cooldown=exc.cooldown or exc.verification_required,
+                    )
+                    result.errors.append(f"{source.name}：{exc}")
+                except Exception:
+                    logger.exception("Could not sync source %s", source.id)
+                    delay = self._network_backoff(int(row.get("failure_count") or 0))
+                    self.storage.source_sync_failure(source.id, "内容暂时无法更新", delay)
+                    result.errors.append(f"{source.name}：内容暂时无法更新")
+            now = self.storage.local_now().isoformat(timespec="seconds")
+            self.storage.update_settings({"last_refresh_at": now})
+            payload = result.to_dict()
+            if self._stop_event.is_set():
+                payload["cancelled"] = True
+            status = "cancelled" if payload.get("cancelled") else "failed" if result.errors and not result.inserted else "completed"
+            self.storage.finish_job(job_id, status, payload)
+            terminal_event = ("sync.completed", payload)
+            return payload
+        except Exception:
+            logger.exception("Sync failed")
+            payload = result.to_dict()
+            payload["errors"].append("刷新没有完成，请稍后再试")
+            if job_id is not None:
+                try:
+                    self.storage.finish_job(job_id, "failed", payload)
+                except Exception:
+                    logger.exception("Could not finish sync job %s", job_id)
+            terminal_event = ("sync.failed", {"message": "刷新没有完成，请稍后再试"})
+            return payload
+        finally:
+            self._sync_lock.release()
+            if terminal_event is not None:
+                notify(*terminal_event)
+                if result.inserted:
+                    notify(
+                        "articles.new_batch",
+                        {"count": result.inserted, "source_count": len(result.source_ids), "source_ids": result.source_ids},
+                    )
+
+    def resolve_original_url(self, article_id: int) -> tuple[str, bool]:
+        """Resolve the real WeChat article URL without opening a browser.
+
+        WeRead-internal links are rejected by WeChat, so the proxied content
+        endpoint is used to recover the permanent msg_link URL. On failure it
+        falls back to the WeRead reader page for the source.
+        """
+        record = self.storage.article(int(article_id))
+        if not record:
+            raise ValueError("文章不存在")
+        url = str(record.get("url") or "")
+        fallback = False
+        if self._is_unreliable_url(url):
+            real_url = ""
+            last_error: Exception | None = None
+            for attempt in range(2):
+                try:
+                    page_html = self.provider.fetch_content_html(str(record["origin_id"]))
+                    real_url = extract_mp_original_url(page_html)
+                    if real_url:
+                        break
+                except WeReadError as exc:
+                    last_error = exc
+                if attempt == 0 and real_url == "":
+                    self.sleep(1.5)
+            if real_url:
+                self.storage.update_article_url(int(article_id), real_url)
+                url = real_url
+            else:
+                logger.warning("Could not resolve original URL for article %s: %s", article_id, last_error)
+                url = build_mp_reader_url(str(record["source_id"]))
+                fallback = True
+        return url, fallback
+
+    @staticmethod
+    def _is_unreliable_url(url: str) -> bool:
+        if not url.startswith(("http://", "https://")):
+            return True
+        parts = urlsplit(url)
+        return parts.path.startswith("/s/") and parts.path[3:].startswith("WR")
+
+    def resolve_original(self, article_id: int) -> dict[str, Any]:
+        url, fallback = self.resolve_original_url(article_id)
+        self.storage.mark_read(int(article_id), True)
+        return {"url": url, "fallback": fallback}
+
+    def open_original(self, article_id: int) -> dict[str, Any]:
+        result = self.resolve_original(article_id)
+        open_web_url(result["url"])
+        return {"url": result["url"], "opened": True, "fallback": result["fallback"]}
+
+    @staticmethod
+    def _fetch_public_article(url: str) -> dict[str, str]:
+        """Fetch a real WeChat article page and extract its body HTML.
+
+        Public mp.weixin.qq.com pages need no credentials; this is the primary
+        content source. Any failure yields an empty body so the caller can fall
+        back without affecting the read state.
+        """
+        import httpx
+        from .providers.weread import extract_mp_content_html
+
+        try:
+            with httpx.Client(timeout=20, follow_redirects=True) as client:
+                resp = client.get(url, headers={
+                    "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                                  "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+                    "Accept": "text/html,application/xhtml+xml,*/*",
+                })
+            if resp.status_code == 200 and len(resp.text) > 1000:
+                extracted = extract_mp_content_html(resp.text)
+                if extracted.get("html"):
+                    return {**extracted, "reason": ""}
+                # WeChat answers with a challenge / error page instead of the
+                # article. Tell the UI which one so the message is actionable.
+                if "wappoc_appmsgcaptcha" in resp.text or "环境异常" in resp.text:
+                    reason = "微信要求在浏览器中完成验证"
+                elif "参数错误" in resp.text:
+                    reason = "这篇文章的微信链接已失效"
+                else:
+                    reason = "微信没有返回正文内容"
+                return {"title": "", "html": "", "reason": reason}
+            return {"title": "", "html": "", "reason": "微信原文暂时无法访问"}
+        except Exception:
+            logger.warning("Direct WeChat fetch failed for %s", url, exc_info=True)
+        return {"title": "", "html": "", "reason": "网络连接失败，微信原文未加载"}
+
+    def read_content(self, article_id: int, mark_read: bool = True) -> dict[str, Any]:
+        """Fetch article HTML content for inline reading.
+
+        A user click is a read action and is persisted before any network call,
+        so a slow or failed body fetch cannot leave the row unread. ``mark_read``
+        is False for an automatic preview of the initially selected row: merely
+        showing an article on launch must not consume its unread state.
+        """
+        from .providers.weread import extract_mp_content_html
+
+        record = self.storage.article(int(article_id))
+        if not record:
+            raise ValueError("文章不存在")
+        if mark_read:
+            self.storage.mark_read(int(article_id), True)
+
+        url = str(record.get("url") or "")
+        unreliable = self._is_unreliable_url(url)
+        fallback = unreliable
+        origin_id = str(record.get("origin_id") or "")
+        extracted: dict[str, str] = {"title": "", "html": "", "reason": ""}
+        failure_reason = "微信暂时没有返回这篇文章的正文"
+
+        # 1) Preferred path: the real WeChat article is publicly readable.
+        # WeRead-internal /s/WR... links only render "参数错误", never fetch them.
+        if not unreliable and url.startswith(("https://mp.weixin.qq.com/", "http://mp.weixin.qq.com/")):
+            candidate = self._fetch_public_article(url)
+            if candidate.get("html"):
+                extracted = candidate
+                fallback = False
+            else:
+                failure_reason = candidate.get("reason") or failure_reason
+
+        # 2) Fallback: WeRead proxy, also used to recover a missing real URL.
+        if not extracted.get("html") and origin_id:
+            real_url = ""
+            try:
+                for attempt in range(2):
+                    try:
+                        page_html = self.provider.fetch_content_html(origin_id)
+                        if unreliable and not real_url:
+                            real_url = extract_mp_original_url(page_html)
+                        proxy_body = extract_mp_content_html(page_html)
+                        if proxy_body.get("html"):
+                            # The proxy already served the full article. Do not
+                            # fetch the same page again just to save the URL.
+                            extracted = {**proxy_body, "reason": ""}
+                            fallback = False
+                        elif "登录超时" in page_html[:300] or '"errCode"' in page_html[:300]:
+                            failure_reason = "微信读书授权已过期，请重新验证"
+                        break
+                    except WeReadError as exc:
+                        if attempt == 0 and not (exc.reconnect or exc.cooldown):
+                            self.sleep(1.5)
+                            continue
+                        raise
+            except WeReadError as exc:
+                logger.warning("Could not read content for article %s: %s", article_id, exc)
+                if exc.reconnect:
+                    failure_reason = "微信读书授权已过期，请重新验证"
+            except Exception:
+                logger.exception("Could not read content for article %s", article_id)
+
+            # Persist the recovered permanent link for later clicks and for the
+            # "open in browser" button; only re-fetch it when we still have no
+            # body (the proxy often answers with a 200 JSON error).
+            if real_url and not self._is_unreliable_url(real_url) and "mp.weixin.qq.com" in real_url:
+                self.storage.update_article_url(int(article_id), real_url)
+                url = real_url
+                if not extracted.get("html"):
+                    candidate = self._fetch_public_article(real_url)
+                    if candidate.get("html"):
+                        extracted = candidate
+                        fallback = False
+                    else:
+                        failure_reason = candidate.get("reason") or failure_reason
+
+        if not extracted.get("html"):
+            return {"url": url, "fallback": True, "html": "", "title": "", "reason": failure_reason}
+        return {
+            "url": url,
+            "fallback": fallback,
+            "html": extracted.get("html", ""),
+            "title": extracted.get("title", ""),
+            "reason": "",
+        }
+
+    def _auto_fetch_content(self) -> bool:
+        return bool(self.storage.settings().get("auto_fetch_content", True))
+
+    def _repair_article_urls(self, source: SourceProfile, result: SyncResult) -> None:
+        """Replace WeRead-internal article links with the real mp.weixin.qq.com URLs.
+
+        Links built from WeRead ids are rejected by WeChat ("参数错误"). The
+        proxied content endpoint returns the real page HTML which embeds the
+        permanent article URL, so we recover it there. Budget-limited per sync
+        to avoid triggering WeRead risk control.
+        """
+        broken = self.storage.articles_with_unreliable_urls(limit=10, source_id=source.id)
+        for row in broken:
+            if self._stop_event.is_set() or self._content_attempts >= MAX_CONTENT_REQUESTS_PER_SYNC:
+                return
+            self._content_attempts += 1
+            try:
+                page_html = self.provider.fetch_content_html(row["origin_id"])
+                real_url = extract_mp_original_url(page_html)
+            except WeReadError as exc:
+                if exc.reconnect or exc.cooldown:
+                    raise
+                logger.warning("URL repair failed for article %s: %s", row["id"], exc)
+                self.sleep(1)
+                continue
+            except Exception:
+                logger.exception("URL repair failed for article %s", row["id"])
+                self.sleep(1)
+                continue
+            if real_url and real_url != row["url"]:
+                self.storage.update_article_url(int(row["id"]), real_url)
+                logger.info("Repaired article URL %s -> %s", row["id"], real_url)
+            self.sleep(1)
+
+    def _fill_content(self, record: dict[str, Any], item: ArticleRecord, source: SourceProfile, result: SyncResult) -> None:
+        if self._content_attempts >= MAX_CONTENT_REQUESTS_PER_SYNC:
+            result.content_pending += 1
+            return
+        if self._content_attempts:
+            self._pause()
+        if self._stop_event.is_set():
+            return
+        self._content_attempts += 1
+        content = ""
+        error_message = ""
+        content_html = ""
+        try:
+            content_html = self.provider.fetch_content_html(item.origin_id)
+            content = extract_mp_content(content_html)
+            real_url = extract_mp_original_url(content_html)
+            if real_url and real_url != item.url:
+                self.storage.update_article_url(int(record["id"]), real_url)
+        except WeReadError as exc:
+            if exc.reconnect or exc.cooldown:
+                raise
+            error_message = str(exc)
+        except Exception:
+            error_message = "正文暂时无法获取"
+        if not content and item.url and not self._stop_event.is_set():
+            try:
+                fetched = self.fetcher.fetch(
+                    item.url,
+                    fallback_title=item.title,
+                    fallback_author=item.author,
+                    fallback_publish_time=item.published_at,
+                )
+                content = fetched.content_text
+                error_message = fetched.fetch_error or error_message
+            except Exception:
+                logger.exception("Could not fetch article %s", record["id"])
+                error_message = "正文暂时无法获取"
+        if self._stop_event.is_set():
+            return
+        if content:
+            error_message = ""
+        self.storage.update_content(record["id"], content, error_message)
+        if not content:
+            result.content_pending += 1
+
+    def _summarize(self, record: dict[str, Any], source: str, result: SyncResult, force: bool = False) -> None:
+        """智能摘要功能已移除，保留空实现以兼容既有调用点。"""
+        return
+
+    def _pause(self) -> None:
+        if self.sleep is time.sleep:
+            self._stop_event.wait(2)
+        else:
+            self.sleep(2)
+
+    def _sync_rejection(self) -> dict[str, Any] | None:
+        if self._stop_event.is_set():
+            return {"accepted": False, "message": "服务正在关闭"}
+        state = self.storage.connection_state("weread")
+        if state and state.get("state") == "cooldown":
+            try:
+                until = datetime.fromisoformat(str(state.get("cooldown_until") or ""))
+                if until.tzinfo is None:
+                    until = until.replace(tzinfo=timezone.utc)
+                if until > datetime.now(timezone.utc):
+                    return {"accepted": False, "message": "微信读书暂时限制了更新，请稍后再试"}
+            except ValueError:
+                pass
+        return None
+
+    @staticmethod
+    def _network_backoff(failure_count: int) -> int:
+        return (5, 15, 60)[min(max(failure_count, 0), 2)]
