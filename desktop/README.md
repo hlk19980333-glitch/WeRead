@@ -1,24 +1,31 @@
 # 微阅 Desktop
 
-桌面端使用 Tauri 2、Vue 3、TypeScript 和 Vite。开发及测试需要 Node.js 22.19+。
+桌面端使用 Tauri 2、Vue 3、TypeScript 和 Vite，需要 Node.js 22+ 与 Rust stable。
 
-```powershell
+```bash
 npm ci
-npm run dev
-npm test
-npm run build
-npm run desktop:dev
-npm run desktop:build
+npm run dev        # 浏览器预览（mock 数据，不连接真实微信）
+npm test           # RPC 客户端回归测试
+npm run build      # vue-tsc -b + vite build
 ```
 
-`desktop:dev` 和 `desktop:build` 需要：
+完整桌面构建请从仓库根目录执行，详见根目录 README：
 
-- `src-tauri/binaries/gzhreader-core-x86_64-pc-windows-msvc.exe`
-- Rust stable（最低 1.89）
-- Visual Studio Build Tools 2022（MSVC C++ 与 Windows SDK）
+```bash
+./scripts/build_sidecar_mac.sh
+export PATH="$HOME/.cargo/bin:$PATH"
+npm --prefix desktop run tauri build -- --bundles app
+```
 
-Sidecar 请从仓库根目录运行 `scripts/build_sidecar.ps1` 生成。
+`src-tauri/binaries/` 下需要有与本机架构匹配的 `gzhreader-core-<target-triple>`，由 `build_sidecar_mac.sh` 按 `uname -m` 生成。`tauri build` 只复制已有 sidecar，Python 核心改动后必须先重新构建。
 
-业务状态和事件订阅集中在 `src/composables/useWorkspace.ts`，阅读抽屉独立为 `src/components/ArticleDrawer.vue`。`src/lib/rpc-client.ts` 负责桌面进程与请求生命周期，`src/lib/preview.ts` 仅提供浏览器预览数据。浏览器预览不会连接真实微信或摘要服务。
+## 目录
 
-全部文章通过本地核心查询，每页 50 篇；搜索覆盖数据库中的标题、正文、摘要和公众号名称，不再限于首页加载的最近文章。
+- `src/App.vue` 三栏界面、页面状态与阅读区
+- `src/composables/useWorkspace.ts` 业务状态与后端调用
+- `src/lib/rpc-client.ts` 桌面进程与请求生命周期
+- `src/lib/preview.ts` 浏览器预览 mock 数据
+- `src/style.css` 设计令牌与全部样式
+- `src-tauri/` Rust 壳、Capabilities 与打包配置
+
+设置页当前只保留刷新频率、登录后自动启动、检查更新；智能摘要与每日简报已移除。
