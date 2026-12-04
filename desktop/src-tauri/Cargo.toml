@@ -4,7 +4,7 @@ version = "3.0.22"
 description = "微阅 local WeChat official account reader"
 authors = ["微阅 contributors"]
 license = "MIT"
-repository = "https://github.com/zhiwuyazhe-fjr/GZHReader"
+repository = "https://github.com/hlk19980333-glitch/---"
 edition = "2021"
 rust-version = "1.89.0"
 

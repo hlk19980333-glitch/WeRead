@@ -57,8 +57,8 @@
 环境：macOS 13+、Python 3.11+、Node.js 22+、Rust stable、Xcode Command Line Tools。
 
 ```bash
-git clone https://github.com/OWNER/REPO.git
-cd REPO
+git clone https://github.com/hlk19980333-glitch/---.git
+cd ./---
 python3 -m venv .venv
 ./.venv/bin/python -m pip install -e ".[dev,build]"
 npm --prefix desktop ci
@@ -68,7 +68,7 @@ export PATH="$HOME/.cargo/bin:$PATH"
 npm --prefix desktop run tauri build -- --bundles app
 ```
 
-把 `OWNER/REPO` 换成实际仓库地址。产物在 `desktop/src-tauri/target/release/bundle/macos/微阅.app`。
+产物在 `desktop/src-tauri/target/release/bundle/macos/微阅.app`。
 
 **Python 核心有改动时必须先重新执行 `build_sidecar_mac.sh`**，`tauri build` 只会复制已有的 sidecar。脚本会按 `uname -m` 自动选择 `aarch64-apple-darwin` 或 `x86_64-apple-darwin`，也可以显式传入目标三元组。
 
@@ -80,7 +80,7 @@ cp -R "desktop/src-tauri/target/release/bundle/macos/微阅.app" /tmp/weiyue-dmg
 /usr/bin/hdiutil create -volname "微阅" -srcfolder /tmp/weiyue-dmg -ov -format UDZO 微阅.dmg
 ```
 
-发布前请把 `desktop/src-tauri/tauri.conf.json` 中 `plugins.updater.endpoints` 的 `OWNER/REPO` 换成自己的仓库；否则自动更新检查会请求一个不存在的地址（已做静默失败处理，不影响使用）。开源版不提供签名更新包，建议通过 Releases 手动下载。
+`desktop/src-tauri/tauri.conf.json` 中的 `plugins.updater.endpoints` 已指向本仓库。开源版不提供签名更新包，自动更新检查失败时会静默跳过，建议通过 Releases 手动下载新版本。
 
 ## 使用
 

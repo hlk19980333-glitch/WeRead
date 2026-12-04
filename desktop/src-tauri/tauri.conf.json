@@ -47,7 +47,7 @@
   "plugins": {
     "updater": {
       "endpoints": [
-        "https://github.com/OWNER/REPO/releases/latest/download/latest.json"
+        "https://github.com/hlk19980333-glitch/---/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEJFREY0MjZEN0UzNTJENTkKUldSWkxUVitiVUxmdnJocUhSRks5dWNsekZYUm9ENTRLMXozbmRoMWR4UFdNR1BRY2w2RkJubGYK"
     }
