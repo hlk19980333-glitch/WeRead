@@ -141,7 +141,7 @@ SQLite（WAL、FTS5、分组、已读）
 - 改动 Python 核心后跑 `./.venv/bin/python -m pytest` 并重打 sidecar；前端改动跑 `npm --prefix desktop run build`。
 - 交付前用 WebKit（与 WKWebView 同引擎）截图检查全部文章、添加关注、设置三页，确认无横向溢出与控制台错误。
 
-仓库里保留了上游 GZHReader 的 Windows 构建脚本与 CI，微阅本身只维护 macOS 版本。
+仓库里保留了上游 GZHReader 的 Windows 构建脚本，其 CI 已改为仅手动触发；微阅本身只维护 macOS 版本，日常检查与发版都在 macOS runner 上运行。
 
 ## 致谢
 
