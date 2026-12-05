@@ -1500,7 +1500,7 @@ dependencies = [
 
 [[package]]
 name = "gzhreader-desktop"
-version = "3.0.22"
+version = "3.0.23"
 dependencies = [
  "log",
  "serde",

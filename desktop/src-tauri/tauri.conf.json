@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "微阅",
-  "version": "3.0.22",
+  "version": "3.0.23",
   "identifier": "com.gzhreader.desktop",
   "build": {
     "frontendDist": "../dist",

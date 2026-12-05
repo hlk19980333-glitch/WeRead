@@ -160,6 +160,92 @@ def test_captcha_response_triggers_browser_fallback(monkeypatch):
     assert result["name"] == "Test account"
 
 
+def test_url_biz_overrides_dirty_script_biz_after_verification(monkeypatch):
+    resolver = ArticleLinkResolver()
+    url = (
+        "https://mp.weixin.qq.com/s?__biz=MzkxNzYzODgwNw==&mid=2247497798&idx=1"
+        "&sn=32fd5a2098ba7376845b0ed19d9056fb#rd"
+    )
+    captcha_html = '<html><script>var poc_token = "token";</script><div>请完成验证</div></html>'
+    captcha_url = "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha?poc_token=token"
+    # 验证后跳到不带 __biz 的短链，且页面里的 JS 变量 biz 是脏值。
+    verified_url = "https://mp.weixin.qq.com/s/AbCdEfGh"
+    verified_html = """
+    <html><body><h1 id="activity-name">文章标题</h1><strong id="js_name">目标公众号</strong>
+    <script>var biz = 'not-a-valid-biz';</script></body></html>
+    """
+
+    class FakeResponse:
+        text = captcha_html
+        url = captcha_url
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        @staticmethod
+        def get(url):
+            return FakeResponse()
+
+    monkeypatch.setattr("gzhreader_core.providers.resolver.httpx.Client", FakeClient)
+    monkeypatch.setattr(resolver, "_browser_fetch", lambda u: (verified_html, verified_url))
+
+    result = resolver.resolve_source(url)
+    assert result["id"] == "MP_WXS_3917638807"
+    assert result["name"] == "目标公众号"
+    assert result["sample_article"]["url"] == verified_url
+
+
+def test_verification_page_url_is_not_saved_as_sample(monkeypatch):
+    resolver = ArticleLinkResolver()
+    url = "https://mp.weixin.qq.com/s?__biz=MzkxNzYzODgwNw==&mid=2247497798&idx=1&sn=abc#rd"
+    captcha_url = "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha?poc_token=token"
+    html = """
+    <html><body><strong id="js_name">目标公众号</strong>
+    <script>var biz = 'MzkxNzYzODgwNw==';</script></body></html>
+    """
+
+    class FakeResponse:
+        text = html
+        url = captcha_url
+
+        @staticmethod
+        def raise_for_status():
+            return None
+
+    class FakeClient:
+        def __init__(self, *args, **kwargs):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return None
+
+        @staticmethod
+        def get(url):
+            return FakeResponse()
+
+    monkeypatch.setattr("gzhreader_core.providers.resolver.httpx.Client", FakeClient)
+    monkeypatch.setattr(resolver, "_browser_fetch", lambda u: (html, captcha_url))
+
+    result = resolver.resolve_source(url)
+    assert result["id"] == "MP_WXS_3917638807"
+    assert result["sample_url"] == url
+    assert result["sample_article"]["url"] == url
+
+
 def test_challenge_detection():
     assert ArticleLinkResolver._is_challenge("", "https://mp.weixin.qq.com/mp/wappoc_appmsgcaptcha?poc_token=x")
     assert ArticleLinkResolver._is_challenge("<div>\u8bf7\u5b8c\u6210\u9a8c\u8bc1</div>", "https://mp.weixin.qq.com/s/a")

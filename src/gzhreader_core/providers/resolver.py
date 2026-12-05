@@ -65,6 +65,15 @@ class ArticleLinkResolver:
         if parsed.scheme not in {"http", "https"} or parsed.hostname not in {"mp.weixin.qq.com", "weixin.qq.com"}:
             raise ValueError("请粘贴微信公众号文章链接")
 
+        # 用户粘贴的链接自带 __biz 时，它是唯一可靠的公众号标识。微信人机验证页
+        # 或验证后跳转的短链里，JS 变量 biz 可能是脏值，不能让它覆盖链接里的
+        # 合法 __biz，否则会误报「公众号标识无效」。
+        url_biz = (parse_qs(parsed.query).get("__biz") or [""])[0].strip()
+        try:
+            trusted_biz = self.decode_biz(url_biz) if url_biz else ""
+        except ValueError:
+            trusted_biz = ""
+
         html = ""
         final_url = clean_url
         try:
@@ -92,6 +101,8 @@ class ArticleLinkResolver:
                 html, final_url = self._browser_fetch(clean_url)
 
         value = self._extract(html, final_url)
+        if trusted_biz:
+            value["biz"] = url_biz
         if not value["biz"] or not value["name"]:
             if self._is_challenge(html, final_url):
                 raise ValueError("微信仍需要验证，请重新识别并在打开的浏览器中完成验证")
@@ -100,17 +111,19 @@ class ArticleLinkResolver:
             raise ValueError("没有读取到公众号信息，请换一篇该公众号近期文章再试")
 
         source_id = f"MP_WXS_{self.decode_biz(value['biz'])}"
+        # 人机验证页的 URL 不能存成示例文章，否则以后点「打开原文」只会再次看到验证页。
+        sample_url = clean_url if self._is_challenge(html, final_url) else final_url
         source = SourceProfile(
             id=source_id,
             name=value["name"],
             avatar=value["avatar"],
             intro=value["intro"],
-            sample_url=final_url,
+            sample_url=sample_url,
         ).to_dict()
         source["sample_article"] = {
             "origin_id": value["article_id"],
             "title": value["title"] or "已添加的公众号文章",
-            "url": final_url,
+            "url": sample_url,
             "published_at": value["published_at"],
             "author": value["name"],
             "cover": value["cover"],
@@ -446,5 +459,5 @@ class ArticleLinkResolver:
         # 产生无法同步的坏来源并卡死整个人机验证流程——现在直接拒绝。
         cleaned = "".join(ch for ch in decoded if ch.isdigit())
         if not 4 <= len(cleaned) <= 24:
-            raise ValueError("公众号标识无效，请确认链接来自微信公众号文章")
+            raise ValueError("公众号标识读取失败，请确认链接来自微信公众号文章；若微信要求验证，请在浏览器中完成后重试")
         return cleaned
