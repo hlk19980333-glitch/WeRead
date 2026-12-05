@@ -57,17 +57,17 @@ jobs:
         run: |
           VERSION=$(python3 -c "import json; print(json.load(open('desktop/src-tauri/tauri.conf.json'))['version'])")
           ARCH=$(uname -m)
-          mkdir -p /tmp/weiyue-dmg
-          cp -R "desktop/src-tauri/target/release/bundle/macos/微阅.app" /tmp/weiyue-dmg/
-          DMG="微阅_${VERSION}_${ARCH}.dmg"
-          /usr/bin/hdiutil create -volname "微阅" -srcfolder /tmp/weiyue-dmg -ov -format UDZO "$DMG"
+          mkdir -p /tmp/weread-dmg
+          cp -R "desktop/src-tauri/target/release/bundle/macos/微阅.app" /tmp/weread-dmg/
+          DMG="WeRead_${VERSION}_${ARCH}.dmg"
+          /usr/bin/hdiutil create -volname "微阅" -srcfolder /tmp/weread-dmg -ov -format UDZO "$DMG"
           /usr/bin/hdiutil verify "$DMG"
           echo "DMG=$DMG" >> "$GITHUB_ENV"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4
         with:
-          name: weiyue-macos-dmg
+          name: weread-macos-dmg
           path: ${{ env.DMG }}
           if-no-files-found: error
 
@@ -82,7 +82,7 @@ jobs:
             gh release upload "$TAG" "$DMG" --clobber
           else
             gh release create "$TAG" "$DMG" \
-              --title "微阅 $TAG" \
+              --title "微阅 WeRead $TAG" \
               --notes "开源免费版本。DMG 未做 Developer ID 签名与公证，首次打开需按 README 说明手动放行 Gatekeeper。详见 CHANGELOG.md。" \
               --draft
           fi

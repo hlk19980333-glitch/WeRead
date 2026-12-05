@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="desktop/public/gzhreader-logo.svg" width="96" height="96" alt="微阅 Logo">
+  <img src="desktop/public/weread-icon.png" width="96" height="96" alt="WeRead 微阅 图标">
 </p>
 
-<h1 align="center">微阅</h1>
+<h1 align="center">微阅 · WeRead</h1>
 
 <p align="center">开源、免费、本地运行的 macOS 公众号阅读器</p>
 
@@ -13,7 +13,7 @@
   <img alt="Local first" src="https://img.shields.io/badge/数据-完全本地-2D6756?style=flat-square">
 </p>
 
-> 微阅是 [GZHReader](https://github.com/zhiwuyazhe-fjr/GZHReader)（MIT）的 macOS 移植与重构分支，独立维护，与原作者及腾讯、微信、微信读书均无关联或授权关系。
+> 微阅（WeRead）是 [GZHReader](https://github.com/zhiwuyazhe-fjr/GZHReader)（MIT）的 macOS 移植与重构分支，独立维护，与原作者及腾讯、微信、微信读书均无关联或授权关系。
 
 ---
 
@@ -39,7 +39,7 @@
 
 ### 下载 DMG
 
-从本仓库的 Releases 页面下载 `微阅_<版本>_aarch64.dmg`，打开后把「微阅」拖进「应用程序」。
+从本仓库的 Releases 页面下载 `WeRead_<版本>_arm64.dmg`（DMG 文件名用英文名，应用与磁盘卷名仍为「微阅」），打开后把「微阅」拖进「应用程序」。
 
 > **关于 Gatekeeper**：本项目是开源免费软件，没有购买 Apple Developer Program（99 USD/年），因此发布包**未做 Developer ID 签名与公证**。首次打开若被拦截，可任选一种方式放行：
 >
@@ -57,8 +57,8 @@
 环境：macOS 13+、Python 3.11+、Node.js 22+、Rust stable、Xcode Command Line Tools。
 
 ```bash
-git clone https://github.com/hlk19980333-glitch/---.git
-cd ./---
+git clone https://github.com/hlk19980333-glitch/WeRead.git
+cd WeRead
 python3 -m venv .venv
 ./.venv/bin/python -m pip install -e ".[dev,build]"
 npm --prefix desktop ci
@@ -75,9 +75,9 @@ npm --prefix desktop run tauri build -- --bundles app
 生成 DMG：
 
 ```bash
-mkdir -p /tmp/weiyue-dmg
-cp -R "desktop/src-tauri/target/release/bundle/macos/微阅.app" /tmp/weiyue-dmg/
-/usr/bin/hdiutil create -volname "微阅" -srcfolder /tmp/weiyue-dmg -ov -format UDZO 微阅.dmg
+mkdir -p /tmp/weread-dmg
+cp -R "desktop/src-tauri/target/release/bundle/macos/微阅.app" /tmp/weread-dmg/
+/usr/bin/hdiutil create -volname "微阅" -srcfolder /tmp/weread-dmg -ov -format UDZO WeRead.dmg
 ```
 
 `desktop/src-tauri/tauri.conf.json` 中的 `plugins.updater.endpoints` 已指向本仓库。开源版不提供签名更新包，自动更新检查失败时会静默跳过，建议通过 Releases 手动下载新版本。
@@ -136,7 +136,7 @@ SQLite（WAL、FTS5、分组、已读）
 
 欢迎 issue 与 PR。几点约定：
 
-- 用户可见文案、窗口标题、安装包名一律用「微阅」；技术标识保持 `gzhreader-*` 不变。
+- 产品中文名「微阅」，对外英文名 **WeRead**（不要用拼音 WeiYue）；用户可见文案、窗口标题、应用与磁盘卷名一律用「微阅」，技术标识保持 `gzhreader-*` 不变。
 - 只做浅色版，全篇无衬线，新增样式优先使用 `desktop/src/style.css` 里的设计令牌。
 - 改动 Python 核心后跑 `./.venv/bin/python -m pytest` 并重打 sidecar；前端改动跑 `npm --prefix desktop run build`。
 - 交付前用 WebKit（与 WKWebView 同引擎）截图检查全部文章、添加关注、设置三页，确认无横向溢出与控制台错误。

@@ -15,6 +15,8 @@
 ### Changed
 
 - 产品名统一为「微阅」，数据目录迁移到 `~/Library/Application Support/微阅/workspace-v3`；技术标识保留 `gzhreader-*` 以免破坏构建与数据路径。
+- 对外英文名统一为 **WeRead**（不再使用拼音 WeiYue）：GitHub 仓库、README 标题与 clone 地址、updater endpoint、Cargo 元数据、CI 产物与 DMG 文件名同步更新；窗口标题、应用名与磁盘卷名仍为「微阅」。
+- README 与前端 favicon 统一使用用户设计的玻璃拟态书页应用图标，与 `desktop/src-tauri/icons/` 中的 app 图标一致。
 - 界面收敛为墨绿品牌色、全篇无衬线的浅色设计系统。
 - 设置页精简为刷新频率、登录后自动启动、检查更新；添加关注页精简说明文字并把刷新/删除改为图标按钮。
 

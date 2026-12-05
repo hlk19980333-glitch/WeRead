@@ -1,10 +1,10 @@
 [package]
 name = "gzhreader-desktop"
 version = "3.0.22"
-description = "微阅 local WeChat official account reader"
+description = "WeRead (微阅) - local macOS reader for WeChat official account articles"
 authors = ["微阅 contributors"]
 license = "MIT"
-repository = "https://github.com/hlk19980333-glitch/---"
+repository = "https://github.com/hlk19980333-glitch/WeRead"
 edition = "2021"
 rust-version = "1.89.0"
 
