@@ -53,6 +53,18 @@ jobs:
           fi
           npm --prefix desktop run tauri build -- --bundles app
 
+      # GitHub-hosted macOS runners can run low on free space after the Rust and
+      # PyInstaller builds; hdiutil then fails with "No space left on device".
+      # The .app bundle is already final at this point, so drop intermediates.
+      - name: Free disk space before DMG
+        run: |
+          rm -rf build/sidecar-dist build/sidecar-work
+          rm -rf desktop/src-tauri/target/release/deps \
+                 desktop/src-tauri/target/release/build \
+                 desktop/src-tauri/target/debug
+          rm -rf "$HOME/.cache/pip" "$HOME/Library/Caches/pip" "$HOME/.npm"
+          df -h / | tail -1
+
       - name: Create DMG
         run: |
           VERSION=$(python3 -c "import json; print(json.load(open('desktop/src-tauri/tauri.conf.json'))['version'])")
