@@ -296,6 +296,14 @@ export function useWorkspace() {
     message.value = '请在打开的浏览器中完成微信读书连接'
   })
 
+  // 顶部刷新按钮 = 重新验证 + 刷新。验证成功后后端会自动 force sync，
+  // 不必再叠加一次 subscriptions.sync（否则会与 auth 完成后的同步撞车）。
+  // 冷却期内按钮仍可点，由后端给出明确的「暂时限制验证」提示。
+  const refresh = () => {
+    if (syncing.value) { message.value = '正在刷新，请稍候'; return }
+    void reconnect()
+  }
+
   const toggleRefreshPause = () => runAction('pause', async () => {
     const paused = !bootstrap.value.settings.refresh_paused
     await core.call('settings.update', { settings: { refresh_paused: paused } })
@@ -486,7 +494,7 @@ export function useWorkspace() {
 
   return { page, loading, loadFailed, busy, syncing, message, bootstrap, article, addUrl, resolvedSource, query, unreadOnly, openingId,
     selectedSource, selectedGroup, collapsedGroups, settingsDraft, selectedBriefingDay, sidebarCollapsed, currentBriefing, connectionReady, today,
-    articleItems, articlesLoading, articlesFailed, articlePage, hasMore, reload, loadArticles, sync, resolveLink,
+    articleItems, articlesLoading, articlesFailed, articlePage, hasMore, reload, loadArticles, sync, refresh, resolveLink,
     connectionCoolingDown, connectionTitle, followSource, toggleSource, removeSource, openArticle, closeArticle, retrySummary, generateBriefing, saveSettings,
     reconnect, toggleRefreshPause, openBriefingFolder, resolveOriginal, readContent, openOriginal, checkForUpdates, openBriefingLink,
     selectGroup, selectSourceFromSidebar, toggleGroupExpand, createGroup, renameGroup, deleteGroup, assignGroup,

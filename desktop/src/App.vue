@@ -13,7 +13,7 @@ const {
   selectedSource, selectedGroup, collapsedGroups, settingsDraft,
   connectionReady, connectionCoolingDown, connectionTitle, articleItems, articlesLoading,
   articlesFailed, articlePage, hasMore, openingId,
-  reload, loadArticles, sync, resolveLink, followSource, removeSource,
+  reload, loadArticles, sync, refresh, resolveLink, followSource, removeSource,
   saveSettings, reconnect,
   readContent, openOriginal, checkForUpdates,
   selectGroup, selectSourceFromSidebar, toggleGroupExpand, createGroup, renameGroup, deleteGroup, assignGroup,
@@ -361,7 +361,7 @@ onBeforeUnmount(() => {
                   <input ref="searchInputEl" v-model="query" aria-label="搜索文章" placeholder="搜索文章" @keydown.esc="searchOpen = false" @focusout="onSearchFocusout"/>
                   <button class="header-action" :class="{ active: !!query }" aria-label="搜索" title="搜索" @click="onSearchClick"><Search :size="16" :stroke-width="1.9" /></button>
                 </div>
-                <button class="header-action" :class="{ spinning: syncing }" :disabled="busy" aria-label="刷新" title="立即刷新" @click="sync()"><RefreshCw :size="16" :stroke-width="1.9" /></button>
+                <button class="header-action" :class="{ spinning: syncing }" aria-label="刷新并验证" title="刷新并验证微信读书连接" @click="refresh()"><RefreshCw :size="16" :stroke-width="1.9" /></button>
               </div>
             </div>
             <div class="article-scroll" @scroll="onArticleScroll">

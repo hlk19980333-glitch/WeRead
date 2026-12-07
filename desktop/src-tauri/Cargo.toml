@@ -1,6 +1,6 @@
 [package]
 name = "gzhreader-desktop"
-version = "3.0.23"
+version = "3.0.24"
 description = "WeRead (微阅) - local macOS reader for WeChat official account articles"
 authors = ["微阅 contributors"]
 license = "MIT"
