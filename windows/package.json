@@ -1,0 +1,8 @@
+{
+  "dependencies": {
+    "electron": "42.11.18"
+  },
+  "devDependencies": {
+    "resedit": "3.1.1"
+  }
+}

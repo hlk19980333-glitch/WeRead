@@ -84,7 +84,7 @@ def build_browser_command(executable: Path, profile_dir: Path, debug_port: int) 
         "--no-first-run",
         "--no-default-browser-check",
         "--new-window",
-        "--window-size=1120,760",
+        "--window-size=760,680",
         "about:blank",
     ]
 

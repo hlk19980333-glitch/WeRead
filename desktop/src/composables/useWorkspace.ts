@@ -138,14 +138,18 @@ export function useWorkspace() {
   const resolveLink = () => runAction('resolve', async () => {
     if (!addUrl.value.trim()) return
     resolvedSource.value = null
-    message.value = '正在读取文章信息…'
+    message.value = ''
     resolvedSource.value = await core.call<Source>('subscriptions.resolve_link', { url: addUrl.value.trim() })
   })
 
-  const followSource = () => runAction('follow', async () => {
+  const followSource = (groupId = 0) => runAction('follow', async () => {
     if (!resolvedSource.value) return
     const source = resolvedSource.value
     await core.call('subscriptions.add', { source })
+    if(groupId>0){
+      try { await core.call('sources.assign_group',{source_id:source.id,group_id:groupId}) }
+      catch { message.value='已关注，分组分配失败' }
+    }
     message.value = `已关注 ${source.name}`
     resolvedSource.value = null
     addUrl.value = ''
@@ -291,7 +295,7 @@ export function useWorkspace() {
 
   const reconnect = (sourceId = '') => runAction('auth', async () => {
     const id = sourceId || bootstrap.value.sources[0]?.id
-    if (!id) { page.value = 'sources'; message.value = '请先添加一个公众号'; return }
+    if (!id) { window.dispatchEvent(new Event('add-feed')); return }
     await core.call('auth.reconnect', { source_id: id })
     message.value = '请在打开的浏览器中完成微信读书连接'
   })
@@ -461,7 +465,7 @@ export function useWorkspace() {
       core.on<{ message: string }>('auth.failed', payload => { message.value = payload.message }),
       core.on('verification.required', async () => { syncing.value = false; message.value = '正在自动打开浏览器验证…'; await reload(); autoReconnect() }),
       core.on<{ message: string; reason?: string }>('sync.skipped', async payload => { syncing.value = false; message.value = payload.message; await reload(); if (payload.reason === 'verification_required') autoReconnect() }),
-      core.on<{ message: string }>('link_resolution.progress', payload => { message.value = payload.message }),
+      core.on<{ message: string }>('link_resolution.progress', payload => { if(!document.querySelector('.follow-dialog[open]')) message.value = payload.message }),
       core.on<{ message: string }>('credential.expired', async payload => { message.value = payload.message; await reload(); await notify('需要重新连接', payload.message) }),
       core.on<{ message: string }>('provider.cooldown', async payload => { message.value = payload.message; await reload() }),
       core.on<{ message: string }>('core.error', payload => { message.value = payload.message }),

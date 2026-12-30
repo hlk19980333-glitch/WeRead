@@ -189,7 +189,7 @@ class CoreApp:
             source_id = str(params.get("source_id") or self._first_source_id())
             if not source_id:
                 raise ValueError("请先添加一个公众号")
-            return self._background_auth(source_id)
+            return self._background_auth(source_id, all_sources=params.get("all_sources") is True)
         if method == "scheduler.status":
             return self._scheduler_status()
         if method == "scheduler.run_now":
@@ -345,7 +345,7 @@ class CoreApp:
                 return {"accepted": False, "message": "服务正在关闭"}
             return self.reader.start_sync(self.emit, source_id, force=force)
 
-    def _background_auth(self, source_id: str) -> dict[str, Any]:
+    def _background_auth(self, source_id: str, all_sources: bool = False) -> dict[str, Any]:
         def run() -> None:
             try:
                 with self._lifecycle_lock:
@@ -369,7 +369,7 @@ class CoreApp:
                     if row["enabled"] and row.get("status") != "unsupported" and row["id"] != main_id
                     and valid_re.match(row["id"])
                 ]
-                result = self.login.run(main_id, self.emit, extra_source_ids=extra_ids)
+                result = self.login.run(main_id, self.emit, extra_source_ids=extra_ids if all_sources else [])
                 with self._lifecycle_lock:
                     if self._closed:
                         return
@@ -382,7 +382,7 @@ class CoreApp:
                                 self.provider.cache_articles_page(sid, 0, extra_payload)
                         self.storage.set_connection_state("weread", "ready", "微信读书已连接")
                 if result.get("ok"):
-                    self.reader.sync(self.emit, "", force=True)
+                    self.reader.sync(self.emit, "" if all_sources else main_id, force=True)
             except Exception as exc:
                 if self._closed:
                     return

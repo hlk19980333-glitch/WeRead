@@ -1,3 +1,7 @@
+## Windows 当前版本 3.6.2
+
+Windows 界面、核心适配层及构建方法见 [Windows 说明](windows/README.md)。下方保留原 macOS 项目说明。
+
 <p align="center">
   <img src="desktop/public/weread-icon.png" width="96" height="96" alt="WeRead 微阅 图标">
 </p>

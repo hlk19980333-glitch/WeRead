@@ -30,6 +30,7 @@ export interface Article {
   takeaway: string
   key_points: string[]
   tags: string[]
+  digest?: string
   content: string
   url: string
   is_read: number
